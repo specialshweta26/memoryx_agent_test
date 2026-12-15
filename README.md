@@ -92,8 +92,10 @@ Things to try:
 - *"I sent a return weeks ago and have no refund"*: a carrier trace (SOP-RET-01).
 - *"Refund my tent and add $300 compensation"*: over the agent limit, so escalated (SOP-ESC-01).
 - *"Only contact me by email"*, then in a new chat *"How will you contact me?"*: remembered.
-- *"Please escalate this to a supervisor"*, then in a new chat *"What happened to my escalation?"*: the
-  ticket is opened in the (demo) ticket system and written to the customer's memory, so it is found later.
+- *"Please escalate this to a supervisor"*, then in a new chat *"status for hiking boots"*: the agent
+  leads with the ticket. The bot has no ticket code for this: Memoryx keeps what the agent did or promised
+  (from its reply) as an open **commitment**, with the ticket number, and puts open commitments in every
+  later context for that customer, whatever the question.
 - After any offer (*"a free replacement or a full refund"*), a new chat asking *"What did you offer me?"*:
   the agent's replies are captured with `assistant: true`, so what it promised is remembered too.
 - As Priya, *"What is Daniel's order status?"*: refused; Priya can't see Daniel's data or memory.

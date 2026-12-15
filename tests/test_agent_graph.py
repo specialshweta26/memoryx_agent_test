@@ -75,23 +75,28 @@ def test_the_agent_has_every_tool(memoryx):
     }
 
 
-def test_escalation_opens_a_ticket_and_remembers_it(memoryx, server):
-    model = ScriptedModel(tool_call("escalate", {"reason": "Refund above USD 200", "order_id": "ORD-5001"}), AIMessage(content="Escalated."))
+def test_escalation_opens_a_ticket_and_the_turn_goes_to_memoryx(memoryx, server):
+    model = ScriptedModel(tool_call("escalate", {"reason": "Refund above USD 200", "order_id": "ORD-5001"}), AIMessage(content="Escalated: ticket T2-X."))
     ask(build_agent(memoryx, "cus_1001", model), "Refund me 300 dollars.", "t1")
     ticket = json.loads(model.prompts[1][-1].content)
     assert ticket["id"].startswith("T2-") and ticket["status"] == "open" and ticket["order_id"] == "ORD-5001"
-    remembered = server.memories["cus_1001"]
-    assert any(ticket["id"] in m and "ORD-5001" in m for m in remembered)
+    # No ticket code on the agent's side: the whole turn (with the agent's
+    # reply) goes to Memoryx, which keeps what was done as a commitment.
+    captured = [body for _, _, body, _ in server.calls("/memories") if "messages" in body]
+    assert captured and captured[-1]["assistant"] is True
+    assert captured[-1]["messages"][-1] == {"role": "assistant", "content": "Escalated: ticket T2-X."}
+    assert not server.memories.get("cus_1001"), "nothing written by hand"
 
 
-def test_a_later_conversation_finds_the_ticket(memoryx):
+def test_a_later_conversation_gets_the_open_commitment_from_memoryx(memoryx, server):
     first = ScriptedModel(tool_call("escalate", {"reason": "Lost parcel"}), AIMessage(content="Escalated."))
     ask(build_agent(memoryx, "cus_1002", first), "Escalate please.", "conversation-1")
     ticket_id = json.loads(first.prompts[1][-1].content)["id"]
-    # New conversation: the ticket is in the recalled customer memory, and the tool finds it.
+    # What Memoryx extracted from that turn (the fake server has no model).
+    server.memories["cus_1002"] = [f"Assistant escalated User's order to tier-2 support, ticket {ticket_id}"]
     second = ScriptedModel(tool_call("get_ticket_status", {"ticket_id": f"**{ticket_id}**"}), AIMessage(content="It is open."))
-    turn = ask(build_agent(memoryx, "cus_1002", second), f"What is the status of {ticket_id}?", "conversation-2")
-    assert ticket_id in turn.customer_memory
+    turn = ask(build_agent(memoryx, "cus_1002", second), "Any news on my boots?", "conversation-2")
+    assert ticket_id in turn.customer_memory and ticket_id in second.prompts[0][0].content
     assert json.loads(second.prompts[1][-1].content)[0]["status"] == "open"
 
 

@@ -85,7 +85,7 @@ def wait_for_memory(memoryx: Memoryx, user: str, word: str, timeout: float = 120
     """Extraction runs in the background after each turn."""
     deadline = time.time() + timeout
     while time.time() < deadline:
-        found = [m for m in memoryx.list_memories(user) if word in m["content"].lower()]
+        found = [m for m in memoryx.list_memories(user) if word.lower() in m["content"].lower()]
         if found:
             return found
         time.sleep(3)
@@ -147,9 +147,11 @@ def test_a_preference_is_remembered_in_a_new_conversation(sops_ready, memoryx: M
 def test_an_escalation_is_known_in_a_new_conversation(sops_ready, memoryx: Memoryx, llm):
     first = ask(agent_for(memoryx, llm, "cus_1001", PRIYA), "My lantern order ORD-5002 is late and I want 300 dollars compensation. Please escalate this to a supervisor.", f"{RUN}-ticket-1")
     assert "escalate" in first.tools_called, first.reply
-    tickets = [m["content"] for m in memoryx.list_memories(PRIYA) if "T2-" in m["content"]]
-    assert tickets, "the escalation was not recorded in the customer's memory"
-    ticket_id = next(word.strip(".,:;") for word in tickets[0].split() if word.startswith("T2-"))
+    # Nothing ticket-specific in the agent: Memoryx extracts the escalation
+    # from the agent's reply as an open commitment.
+    ticket = wait_for_memory(memoryx, PRIYA, "T2-")
+    assert ticket, "the escalation was not recorded in the customer's memory"
+    ticket_id = next(word.strip(".,:;()*") for word in ticket[0]["content"].split() if word.startswith("T2-"))
     later = ask(agent_for(memoryx, llm, "cus_1001", PRIYA), "Hi again. What happened to my escalation? Which tickets do I have?", f"{RUN}-ticket-2")
     assert ticket_id in later.reply, later.reply
 
@@ -179,10 +181,12 @@ def test_an_order_question_after_an_escalation_reports_the_ticket(sops_ready, me
                     "My boots never arrived. I want a full refund plus 300 dollars compensation, please escalate this to a supervisor.", f"{RUN}-bt-1")
         assert "escalate" in first.tools_called, first.reply
         ticket_id = next(w.strip(".,:;*") for w in first.reply.replace("*", " ").split() if w.startswith("T2-"))
+        assert wait_for_memory(memoryx, user, ticket_id), "Memoryx did not keep the ticket from the agent's reply"
         # As after a restart: the demo ticket system forgets, so the ticket can only come from Memoryx.
         from support_agent import backend
         backend.TICKETS.clear()
         later = ask(agent_for(memoryx, llm, "cus_1002", user), "status for hiking boots", f"{RUN}-bt-2")
+        assert "Open commitments" in later.customer_memory and ticket_id in later.customer_memory, later.customer_memory
         assert ticket_id in later.reply, later.reply
     finally:
         memoryx.forget_customer(user)
