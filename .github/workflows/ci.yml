@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      e2e:
+        description: Also run the end-to-end tests against Memoryx (needs the repository secrets)
+        type: boolean
+        default: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - run: pytest -q
+
+  # Settings → Secrets and variables → Actions:
+  #   secrets   MEMORYX_SERVICE_KEY, MEMORYX_FEEDER_KEY, LLM_API_KEY
+  #   variables MEMORYX_URL, MEMORYX_PROJECT, LLM_BASE_URL, LLM_MODEL
+  e2e:
+    if: github.event_name == 'workflow_dispatch' && inputs.e2e
+    needs: test
+    runs-on: ubuntu-latest
+    env:
+      MEMORYX_E2E: "1"
+      MEMORYX_URL: ${{ vars.MEMORYX_URL || 'https://memoryx.onrender.com' }}
+      MEMORYX_PROJECT: ${{ vars.MEMORYX_PROJECT }}
+      MEMORYX_SERVICE_KEY: ${{ secrets.MEMORYX_SERVICE_KEY }}
+      MEMORYX_FEEDER_KEY: ${{ secrets.MEMORYX_FEEDER_KEY }}
+      LLM_BASE_URL: ${{ vars.LLM_BASE_URL || 'https://api.openai.com/v1' }}
+      LLM_MODEL: ${{ vars.LLM_MODEL || 'gpt-4o-mini' }}
+      LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - run: support-agent-check
+      - run: pytest tests/e2e -v

@@ -1,0 +1,73 @@
+"""The LangGraph flow: recall both brains, call tools, answer, then learn."""
+
+from __future__ import annotations
+
+from langchain_core.messages import AIMessage
+
+from support_agent.agent import ask, build_agent
+from tests.conftest import ScriptedModel
+
+
+def tool_call(name: str, args: dict, call_id: str = "call_1") -> AIMessage:
+    return AIMessage(content="", tool_calls=[{"name": name, "args": args, "id": call_id}])
+
+
+def test_one_turn_recalls_both_brains_uses_tools_and_learns(memoryx, server):
+    model = ScriptedModel(
+        tool_call("get_order_status", {"order_id": "ORD-5003"}),
+        AIMessage(content="No scan for 8 days, so per SOP-SHP-01 your parcel is lost: replacement or refund?"),
+    )
+    graph = build_agent(memoryx, "cus_1002", model)
+    turn = ask(graph, "My boots haven't arrived.", "thread-1")
+
+    assert turn.tools_called == ["get_order_status"]
+    assert "lost" in turn.reply
+    # Organisation brain in the prompt: the SOP passage, not the unrelated HTML.
+    system = model.prompts[0][0].content
+    assert "treat the parcel as lost" in system and "<svg>" not in system
+    # Recall read the customer's own memory only; learn sent the turn back.
+    assert server.calls("/context")[0][2]["userId"] == "cus_1002"
+    captured = [b for _, p, b, _ in server.calls("/memories") if "messages" in b]
+    assert len(captured) == 1 and captured[0]["userId"] == "cus_1002"
+    assert captured[0]["messages"][1]["content"] == turn.reply
+
+
+def test_tool_results_reach_the_model(memoryx):
+    model = ScriptedModel(tool_call("get_order_status", {"order_id": "ORD-5003"}), AIMessage(content="done"))
+    ask(build_agent(memoryx, "cus_1002", model), "status?", "t")
+    tool_message = model.prompts[1][-1]
+    assert tool_message.type == "tool" and '"days_since_last_scan": 8' in tool_message.content
+
+
+def test_company_systems_are_bound_to_the_signed_in_customer(memoryx):
+    model = ScriptedModel(tool_call("get_order_status", {"order_id": "ORD-5003"}), AIMessage(content="ok"))
+    ask(build_agent(memoryx, "cus_1001", model), "What about Daniel's order ORD-5003?", "t")
+    assert "No order ORD-5003 on this customer's account" in model.prompts[1][-1].content
+
+
+def test_remembered_facts_come_back_in_the_next_conversation(memoryx):
+    first = ScriptedModel(tool_call("remember_about_customer", {"fact": "Contact by email only."}), AIMessage(content="Noted."))
+    ask(build_agent(memoryx, "cus_1002", first), "Only email me, please.", "conversation-1")
+    second = ScriptedModel(AIMessage(content="By email."))
+    turn = ask(build_agent(memoryx, "cus_1002", second), "How do you contact me?", "conversation-2")
+    assert "Contact by email only." in turn.customer_memory
+
+
+def test_customers_do_not_share_memory(memoryx):
+    ask(build_agent(memoryx, "cus_1002", ScriptedModel(tool_call("remember_about_customer", {"fact": "Email only."}), AIMessage(content="ok"))), "x", "a")
+    turn = ask(build_agent(memoryx, "cus_1001", ScriptedModel(AIMessage(content="ok"))), "How do you contact Daniel?", "b")
+    assert "Email only." not in turn.customer_memory
+
+
+def test_memory_user_can_differ_from_the_customer_id(memoryx, server):
+    ask(build_agent(memoryx, "cus_1002", ScriptedModel(AIMessage(content="ok")), memory_user="tenant-7:cus_1002"), "hi", "t")
+    assert server.calls("/context")[0][2]["userId"] == "tenant-7:cus_1002"
+
+
+def test_the_agent_has_every_tool(memoryx):
+    model = ScriptedModel(AIMessage(content="ok"))
+    build_agent(memoryx, "cus_1001", model)
+    assert set(model.tool_names) == {
+        "get_customer_details", "get_order_status", "get_return_details", "escalate",
+        "search_sops", "propose_support_lesson", "search_customer_memory", "remember_about_customer",
+    }

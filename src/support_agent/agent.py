@@ -1,0 +1,182 @@
+"""The support agent: a LangGraph graph over Memoryx and the company's systems.
+
+    START → recall ─▶ agent ⇄ tools ─▶ learn → END
+
+- **recall**: loads both brains for the question: SOP passages and approved
+  lessons (organisation brain), and this customer's memory (customer brain).
+- **agent**: the chat model, with the brains in its system prompt and tools.
+- **tools**: company systems (customer, order, return, escalate) and memory
+  (search SOPs, search/remember about the customer, propose a lesson).
+- **learn**: sends the finished turn to Memoryx, which extracts what is worth
+  remembering about the customer.
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from dataclasses import dataclass, field
+from typing import Any
+
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
+from langchain_core.tools import tool
+from langgraph.checkpoint.memory import MemorySaver
+from langgraph.graph import END, START, MessagesState, StateGraph
+from langgraph.prebuilt import ToolNode, tools_condition
+
+from support_agent.backend import Backend
+from support_agent.memoryx import Memoryx, MemoryxError
+
+ROLE = """You are a customer support agent for Acme Outdoor.
+
+Follow the company's SOPs exactly. The relevant SOP passages are below; call
+search_sops when a case needs a rule you don't have. Quote the SOP id (e.g.
+SOP-RET-01) when you apply a rule with a limit or a date. Never make up a
+policy, limit or date: if the SOPs don't cover it, say you will check and escalate.
+
+Before answering about an order or a return, call get_customer_details (the
+customer's tier changes some rules), then get_order_status or
+get_return_details. They give day counts (days_since_last_scan, ...): compare
+them with the SOP thresholds. Check every numbered rule of the matching SOP and
+apply the most specific one that fits before a general rule. Escalate only when
+an SOP says so.
+
+The customer's memory is what they told us before. Use it so they never repeat
+themselves; it is not policy. When they state a lasting preference or we promise
+something, call remember_about_customer.
+
+When a conversation shows a gap or a contradiction in the SOPs, call
+propose_support_lesson; a supervisor approves it before other agents see it."""
+
+
+class SupportState(MessagesState):
+    sops: str
+    customer_memory: str
+
+
+def text_of(message: BaseMessage) -> str:
+    content = message.content
+    if isinstance(content, list):
+        return "".join(part.get("text", "") for part in content if isinstance(part, dict))
+    return str(content or "")
+
+
+def format_sops(hits: list[dict[str, Any]]) -> str:
+    return "\n\n".join(f"[{h.get('path')}]\n{h.get('snippet', '')}" for h in hits)
+
+
+def last_question(messages: list[BaseMessage]) -> str:
+    return next((text_of(m) for m in reversed(messages) if m.type == "human"), "")
+
+
+def build_agent(memoryx: Memoryx, customer_id: str, llm: Any, *, backend: Backend | None = None, memory_user: str | None = None):
+    """The compiled graph for one signed-in customer.
+
+    ``customer_id`` scopes the company systems; ``memory_user`` (default: the
+    customer id) is the ``userId`` sent to Memoryx.
+    """
+    backend = backend or Backend(customer_id)
+    user = memory_user or customer_id
+
+    @tool
+    def get_customer_details() -> str:
+        """The signed-in customer's profile (name, tier, city, last 4 card digits, recent contacts) and their orders."""
+        return json.dumps({**backend.customer(), "orders": backend.orders()})
+
+    @tool
+    def get_order_status(order_id: str) -> str:
+        """An order: items, shipping, dates, carrier, last scan, and day counts (days_since_last_scan, days_past_promised_date)."""
+        return json.dumps(backend.order(order_id))
+
+    @tool
+    def get_return_details(order_id: str = "") -> str:
+        """The customer's returns (all, or for one order): status, label scan, warehouse receipt, refund, days_since_label_scan."""
+        return json.dumps(backend.returns(order_id) or {"returns": []})
+
+    @tool
+    def escalate(reason: str) -> str:
+        """Open a tier-2 ticket (SOP-ESC-01); returns the reference to give the customer."""
+        return json.dumps({"ticket": f"T2-{uuid.uuid4().hex[:6].upper()}", "queue": "support-tier2", "reason": reason})  # demo
+
+    @tool
+    def search_sops(query: str) -> str:
+        """Search the support SOPs: exact passages with the SOP file."""
+        return format_sops(memoryx.search_sops(query, top_k=5)) or "No SOP passage found."
+
+    @tool
+    def propose_support_lesson(lesson: str) -> str:
+        """Propose a lesson for every support agent (an SOP gap, a recurring issue). A supervisor approves it first."""
+        try:
+            return "Sent for a supervisor's approval." if memoryx.propose_lesson(lesson, user) == "PROPOSE" else "Added to support knowledge."
+        except MemoryxError as err:
+            return f"Could not propose it: {err}"
+
+    @tool
+    def search_customer_memory(query: str) -> str:
+        """Search what this customer told us in earlier conversations."""
+        return "\n".join(f"- {m['content']}" for m in memoryx.search_memory(query, user)) or "Nothing remembered about that."
+
+    @tool
+    def remember_about_customer(fact: str) -> str:
+        """Remember one lasting thing about this customer: a preference, an open problem, or a promise we made."""
+        memoryx.remember(fact, user)
+        return "Remembered."
+
+    tools = [get_customer_details, get_order_status, get_return_details, escalate,
+             search_sops, propose_support_lesson, search_customer_memory, remember_about_customer]
+    model = llm.bind_tools(tools)
+
+    def recall(state: SupportState) -> dict:
+        question = last_question(state["messages"])
+        sops = format_sops(memoryx.search_sops(question))
+        lessons = memoryx.search_lessons(question, user)
+        if lessons:
+            sops += "\n\nApproved support lessons:\n" + "\n".join(f"- {m['content']}" for m in lessons)
+        memory = memoryx.customer_context(question, user)
+        return {"sops": sops or "(no SOP matched; use search_sops)", "customer_memory": memory or "(first conversation with this customer)"}
+
+    def agent(state: SupportState) -> dict:
+        system = f"{ROLE}\n\n## SOPs for this question\n{state['sops']}\n\n## This customer's memory\n{state['customer_memory']}"
+        return {"messages": [model.invoke([SystemMessage(system), *state["messages"]])]}
+
+    def learn(state: SupportState) -> dict:
+        reply = state["messages"][-1]
+        question = last_question(state["messages"])
+        if isinstance(reply, AIMessage) and not reply.tool_calls and question:
+            try:
+                memoryx.capture_turn(question, text_of(reply), user)
+            except MemoryxError:
+                pass  # never fail the customer's answer because memory is down
+        return {}
+
+    graph = StateGraph(SupportState)
+    graph.add_node("recall", recall)
+    graph.add_node("agent", agent)
+    graph.add_node("tools", ToolNode(tools))
+    graph.add_node("learn", learn)
+    graph.add_edge(START, "recall")
+    graph.add_edge("recall", "agent")
+    graph.add_conditional_edges("agent", tools_condition, {"tools": "tools", END: "learn"})
+    graph.add_edge("tools", "agent")
+    graph.add_edge("learn", END)
+    return graph.compile(checkpointer=MemorySaver())
+
+
+@dataclass
+class Turn:
+    """What happened in one turn, for callers and tests."""
+
+    reply: str
+    tools_called: list[str] = field(default_factory=list)
+    sops: str = ""
+    customer_memory: str = ""
+
+
+def ask(graph: Any, text: str, thread_id: str) -> Turn:
+    """Run one customer message through the graph."""
+    config = {"configurable": {"thread_id": thread_id}}
+    before = len(graph.get_state(config).values.get("messages", [])) if graph.get_state(config).values else 0
+    result = graph.invoke({"messages": [HumanMessage(text)]}, config)
+    new = result["messages"][before:]
+    calls = [c["name"] for m in new if isinstance(m, AIMessage) for c in (m.tool_calls or [])]
+    return Turn(reply=text_of(result["messages"][-1]), tools_called=calls, sops=result.get("sops", ""), customer_memory=result.get("customer_memory", ""))
