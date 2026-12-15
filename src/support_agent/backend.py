@@ -74,7 +74,9 @@ class Backend:
             "days_past_promised_date": max(0, since(o.get("promised_by")) or 0) if o["status"] != "delivered" else 0,
             "days_since_delivery": since(o.get("delivered")),
         }
-        return {**o, **{k: v for k, v in facts.items() if v is not None}}
+        tickets = [{k: t[k] for k in ("id", "status", "reason", "opened", "promise")} for t in TICKETS.values()
+                   if t["customer_id"] == self.customer_id and t["order_id"] == o["id"]]
+        return {**o, **{k: v for k, v in facts.items() if v is not None}, "tickets": tickets}
 
     def returns(self, order_id: str = "") -> list[dict[str, Any]]:
         found = [r for r in RETURNS.values() if r["customer_id"] == self.customer_id]

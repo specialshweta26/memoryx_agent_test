@@ -155,13 +155,37 @@ def test_an_escalation_is_known_in_a_new_conversation(sops_ready, memoryx: Memor
 
 
 def test_what_the_agent_offered_is_remembered(sops_ready, memoryx: Memoryx, llm):
-    first = ask(agent_for(memoryx, llm, "cus_1002", DANIEL), "My boots still haven't arrived. Where are they?", f"{RUN}-offer-1")
-    assert "replacement" in first.reply.lower(), first.reply
-    offer = wait_for_memory(memoryx, DANIEL, "replacement")
-    assert offer, "what the agent offered was not remembered"
-    later = ask(agent_for(memoryx, llm, "cus_1002", DANIEL), "Hi again. What did you offer me last time about my boots?", f"{RUN}-offer-2")
-    assert "replacement" in later.customer_memory.lower()
-    assert "replacement" in later.reply.lower(), later.reply
+    # A customer of its own: earlier tests escalate Daniel's order, after which the
+    # agent (rightly) reports the ticket instead of offering options again.
+    offer_user = f"e2e-{RUN}-offer"
+    from support_agent import backend
+    backend.TICKETS.clear()  # tickets from earlier tests are on the same demo customer
+    try:
+        first = ask(agent_for(memoryx, llm, "cus_1002", offer_user), "My boots still haven't arrived. Where are they?", f"{RUN}-offer-1")
+        assert "replacement" in first.reply.lower(), first.reply
+        offer = wait_for_memory(memoryx, offer_user, "replacement")
+        assert offer, "what the agent offered was not remembered"
+        later = ask(agent_for(memoryx, llm, "cus_1002", offer_user), "Hi again. What did you offer me last time about my boots?", f"{RUN}-offer-2")
+        assert "replacement" in later.customer_memory.lower()
+        assert "replacement" in later.reply.lower(), later.reply
+    finally:
+        memoryx.forget_customer(offer_user)
+
+
+def test_an_order_question_after_an_escalation_reports_the_ticket(sops_ready, memoryx: Memoryx, llm):
+    user = f"e2e-{RUN}-boots-ticket"
+    try:
+        first = ask(agent_for(memoryx, llm, "cus_1002", user),
+                    "My boots never arrived. I want a full refund plus 300 dollars compensation, please escalate this to a supervisor.", f"{RUN}-bt-1")
+        assert "escalate" in first.tools_called, first.reply
+        ticket_id = next(w.strip(".,:;*") for w in first.reply.replace("*", " ").split() if w.startswith("T2-"))
+        # As after a restart: the demo ticket system forgets, so the ticket can only come from Memoryx.
+        from support_agent import backend
+        backend.TICKETS.clear()
+        later = ask(agent_for(memoryx, llm, "cus_1002", user), "status for hiking boots", f"{RUN}-bt-2")
+        assert ticket_id in later.reply, later.reply
+    finally:
+        memoryx.forget_customer(user)
 
 
 # 5. Isolation ────────────────────────────────────────────────────────────

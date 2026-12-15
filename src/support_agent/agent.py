@@ -51,9 +51,13 @@ SOPs. If the total is above what an agent may approve, don't approve it:
 escalate, and tell the customer it went to a supervisor (with the ticket).
 
 Tickets: escalate opens a tier-2 ticket and records it in the customer's
-memory. When the customer asks about a ticket, an escalation or "what
-happened to my complaint", call get_ticket_status (with the id if they give
-one) and use the customer's memory for tickets from earlier conversations.
+memory. Before answering about an order, look for an earlier escalation or
+ticket about it: in the order's `tickets`, in the customer's memory below
+(earlier conversations included), or with get_ticket_status. If one exists,
+lead with it: say it is with tier-2 support, give the ticket id and what was
+promised, and don't repeat the options or escalate again. When the customer
+asks about a ticket, an escalation or "what happened to my complaint", call
+get_ticket_status (with the id if they give one).
 
 The customer's memory is what they told us before. Use it so they never repeat
 themselves; it is not policy. When they state a lasting preference or we promise
@@ -76,6 +80,10 @@ Guardrails:
 class SupportState(MessagesState):
     sops: str
     customer_memory: str
+    escalations: str
+
+
+ESCALATION_MARK = "Escalated to tier-2 support"
 
 
 def text_of(message: BaseMessage) -> str:
@@ -109,8 +117,18 @@ def build_agent(memoryx: Memoryx, customer_id: str, llm: Any, *, backend: Backen
 
     @tool
     def get_order_status(order_id: str) -> str:
-        """An order: items, shipping, dates, carrier, last scan, and day counts (days_since_last_scan, days_past_promised_date)."""
-        return json.dumps(backend.order(order_id))
+        """An order: items, shipping, dates, carrier, last scan, day counts (days_since_last_scan, days_past_promised_date),
+        and any escalation already open for it."""
+        order = backend.order(order_id)
+        if "id" in order:
+            # The ticket system may not know (the demo's forgets on restart); Memoryx
+            # remembers every escalation, so report those too.
+            recorded = [m["content"] for m in memoryx.list_memories(user)
+                        if m.get("content", "").startswith(ESCALATION_MARK) and order["id"] in m["content"]]
+            if recorded:
+                order["escalations_recorded_in_memory"] = recorded
+                order["note"] = "This order is already escalated to tier-2 support: report that ticket; don't offer options or escalate again."
+        return json.dumps(order)
 
     @tool
     def get_return_details(order_id: str = "") -> str:
@@ -123,7 +141,10 @@ def build_agent(memoryx: Memoryx, customer_id: str, llm: Any, *, backend: Backen
         ticket = backend.open_ticket(reason, order_id)
         # The ticket goes into the customer brain too, so any later conversation
         # (or another agent) knows about it without asking the customer again.
-        about = f" about order {ticket['order_id']}" if ticket["order_id"] else ""
+        about = ""
+        if ticket["order_id"]:
+            items = ", ".join(i["name"] for i in backend.order(ticket["order_id"]).get("items", []))
+            about = f" about order {ticket['order_id']}" + (f" ({items})" if items else "")
         try:
             memoryx.remember(
                 f"Escalated to tier-2 support on {ticket['opened']}{about}: ticket {ticket['id']}, reason: {reason}. "
@@ -179,10 +200,25 @@ def build_agent(memoryx: Memoryx, customer_id: str, llm: Any, *, backend: Backen
         if lessons:
             sops += "\n\nApproved support lessons:\n" + "\n".join(f"- {m['content']}" for m in lessons)
         memory = memoryx.customer_context(question, user)
-        return {"sops": sops or "(no SOP matched; use search_sops)", "customer_memory": memory or "(first conversation with this customer)"}
+        # Escalations recorded by `escalate` in earlier conversations, read
+        # every turn (not left to search ranking): the agent must never offer
+        # again what is already with tier-2 support.
+        escalations = [m["content"] for m in memoryx.list_memories(user) if m.get("content", "").startswith(ESCALATION_MARK)]
+        return {
+            "sops": sops or "(no SOP matched; use search_sops)",
+            "customer_memory": memory or "(first conversation with this customer)",
+            "escalations": "\n".join(f"- {e}" for e in escalations),
+        }
 
     def agent(state: SupportState) -> dict:
-        system = f"{ROLE}\n\n## SOPs for this question\n{state['sops']}\n\n## This customer's memory\n{state['customer_memory']}"
+        escalations = state.get("escalations") or ""
+        open_cases = (
+            "## Open escalations for this customer (from earlier conversations)\n"
+            f"{escalations}\n"
+            "If the customer's question is about one of these orders, start with this: it is with tier-2 "
+            "support, give the ticket id and what was promised. Don't offer the options again or escalate again.\n\n"
+        ) if escalations else ""
+        system = f"{ROLE}\n\n{open_cases}## SOPs for this question\n{state['sops']}\n\n## This customer's memory\n{state['customer_memory']}"
         return {"messages": [model.invoke([SystemMessage(system), *state["messages"]])]}
 
     def learn(state: SupportState) -> dict:
@@ -225,4 +261,7 @@ def ask(graph: Any, text: str, thread_id: str) -> Turn:
     result = graph.invoke({"messages": [HumanMessage(text)]}, config)
     new = result["messages"][before:]
     calls = [c["name"] for m in new if isinstance(m, AIMessage) for c in (m.tool_calls or [])]
-    return Turn(reply=text_of(result["messages"][-1]), tools_called=calls, sops=result.get("sops", ""), customer_memory=result.get("customer_memory", ""))
+    memory = result.get("customer_memory", "")
+    if result.get("escalations"):
+        memory = f"Open escalations:\n{result['escalations']}\n\n{memory}"
+    return Turn(reply=text_of(result["messages"][-1]), tools_called=calls, sops=result.get("sops", ""), customer_memory=memory)
