@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Support agent · Memoryx</title>
+<style>
+  :root {
+    --bg: #f7f7f8; --panel: #ffffff; --text: #18181b; --muted: #6b7280; --border: #e5e7eb;
+    --accent: #2563eb; --accent-text: #ffffff; --me: #2563eb; --bot: #f3f4f6; --chip: #eef2ff;
+    --ok: #15803d; --warn: #b45309; --danger: #b91c1c; --code: #f3f4f6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1115; --panel: #171a21; --text: #e5e7eb; --muted: #9ca3af; --border: #2a2f3a;
+      --accent: #3b82f6; --accent-text: #ffffff; --me: #2563eb; --bot: #222733; --chip: #1e2433;
+      --ok: #4ade80; --warn: #fbbf24; --danger: #f87171; --code: #11141a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--border); background: var(--panel); }
+  header h1 { font-size: 16px; margin: 0; }
+  header .meta { color: var(--muted); font-size: 12px; }
+  header .spacer { flex: 1; }
+  select, button, textarea { font: inherit; color: inherit; }
+  select { padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); }
+  button { padding: 6px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+  button.danger { color: var(--danger); }
+  button:disabled { opacity: .5; cursor: default; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 380px; height: calc(100vh - 57px); }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; height: auto; } aside { border-left: 0; border-top: 1px solid var(--border); } }
+  .chat { display: flex; flex-direction: column; min-height: 0; }
+  #log { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; min-height: 300px; }
+  .msg { max-width: 760px; padding: 10px 12px; border-radius: 10px; white-space: pre-wrap; word-wrap: break-word; }
+  .msg.me { align-self: flex-end; background: var(--me); color: #fff; }
+  .msg.bot { align-self: flex-start; background: var(--bot); }
+  .msg.err { align-self: flex-start; color: var(--danger); border: 1px solid var(--danger); background: transparent; }
+  .tools { align-self: flex-start; display: flex; flex-wrap: wrap; gap: 4px; margin-top: -6px; }
+  .tool { font-size: 11px; padding: 2px 6px; border-radius: 999px; background: var(--chip); color: var(--muted); font-family: ui-monospace, monospace; }
+  .empty { color: var(--muted); text-align: center; margin: auto; max-width: 520px; }
+  .suggest { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin-top: 12px; }
+  .suggest button { font-size: 12px; border-radius: 999px; }
+  form { display: flex; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--border); background: var(--panel); }
+  textarea { flex: 1; resize: none; height: 44px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+  aside { border-left: 1px solid var(--border); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
+  .tabs { display: flex; border-bottom: 1px solid var(--border); }
+  .tabs button { flex: 1; border: 0; border-radius: 0; border-bottom: 2px solid transparent; background: transparent; padding: 10px 4px; font-size: 13px; }
+  .tabs button.on { border-bottom-color: var(--accent); font-weight: 600; }
+  .pane { flex: 1; overflow-y: auto; padding: 12px 16px; }
+  .pane h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 8px 0; }
+  .pane pre { white-space: pre-wrap; word-wrap: break-word; background: var(--code); padding: 10px; border-radius: 6px; font-size: 12px; margin: 0 0 12px; }
+  .pane ul { padding-left: 18px; margin: 0 0 12px; }
+  .pane li { margin-bottom: 6px; }
+  .hint { color: var(--muted); font-size: 12px; }
+  .row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+  .spinner { color: var(--muted); font-style: italic; align-self: flex-start; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Acme Outdoor support agent</h1>
+  <span class="meta" id="meta">Memoryx …</span>
+  <span class="spacer"></span>
+  <label class="meta" for="customer">Signed-in customer</label>
+  <select id="customer"></select>
+  <button id="new" type="button" title="Start a new conversation (memory stays)">New conversation</button>
+</header>
+<main>
+  <section class="chat">
+    <div id="log" aria-live="polite"></div>
+    <form id="form">
+      <textarea id="input" placeholder="Write as the customer… (Enter to send, Shift+Enter for a new line)" aria-label="Message"></textarea>
+      <button class="primary" id="send" type="submit">Send</button>
+    </form>
+  </section>
+  <aside>
+    <div class="tabs" role="tablist">
+      <button type="button" class="on" data-tab="memory">Customer memory</button>
+      <button type="button" data-tab="brains">Brains this turn</button>
+      <button type="button" data-tab="about">How it works</button>
+    </div>
+    <div class="pane" id="pane-memory">
+      <div class="row"><button type="button" id="refresh">Refresh</button><button type="button" class="danger" id="forget">Forget this customer</button></div>
+      <p class="hint">What Memoryx remembers about the selected customer (their private brain). New facts appear a few seconds after a turn, once Memoryx has extracted them.</p>
+      <ul id="memories"></ul>
+    </div>
+    <div class="pane" id="pane-brains" hidden>
+      <h3>Tools called</h3><div id="toolsNow" class="hint">Send a message to see them.</div>
+      <h3>Organisation brain: SOPs</h3><pre id="sopsNow">–</pre>
+      <h3>Customer brain</h3><pre id="memNow">–</pre>
+    </div>
+    <div class="pane" id="pane-about" hidden>
+      <p><b>Organisation brain</b>: the support SOPs, loaded into a Memoryx project. Each question recalls the matching SOP passages.</p>
+      <p><b>Customer brain</b>: what this customer told the agent before, kept separate per customer by a Memoryx service key.</p>
+      <p><b>Company systems</b>: customer, order and return lookups (demo data), bound to the signed-in customer.</p>
+      <p>Each turn: <code>recall</code> both brains → the model answers, calling tools → <code>learn</code> sends the turn to Memoryx, which extracts what is worth remembering.</p>
+      <p class="hint">Try: tell the agent how you want to be contacted, start a new conversation, and ask again. Then switch customer: the other customer knows nothing about it.</p>
+    </div>
+  </aside>
+</main>
+<script>
+const $ = (id) => document.getElementById(id)
+const state = { customer: "", conversations: {}, busy: false }
+const SUGGESTIONS = {
+  cus_1001: ["I want to return my tent from ORD-5001.", "Refund my tent and add $300 compensation.", "Where is my lantern (ORD-5002)?", "What is Daniel's order status?"],
+  cus_1002: ["My boots still haven't arrived. Where are they?", "I sent a return weeks ago and still have no refund.", "Please only contact me by email, never phone.", "How will you contact me?"],
+}
+
+async function api(path, options = {}) {
+  const res = await fetch(path, { headers: { "content-type": "application/json" }, ...options })
+  const body = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(body.detail || `HTTP ${res.status}`)
+  return body
+}
+
+function add(kind, text) {
+  const div = document.createElement("div")
+  div.className = `msg ${kind}`
+  div.textContent = text
+  $("log").appendChild(div)
+  $("log").scrollTop = $("log").scrollHeight
+  return div
+}
+
+function showEmpty() {
+  const log = $("log")
+  log.innerHTML = ""
+  const box = document.createElement("div")
+  box.className = "empty"
+  box.innerHTML = "<p>Chat as the selected customer. The agent answers from the SOPs and the customer's order data, and remembers what the customer tells it.</p>"
+  const chips = document.createElement("div")
+  chips.className = "suggest"
+  for (const s of SUGGESTIONS[state.customer] || []) {
+    const b = document.createElement("button")
+    b.type = "button"
+    b.textContent = s
+    b.onclick = () => send(s)
+    chips.appendChild(b)
+  }
+  box.appendChild(chips)
+  log.appendChild(box)
+}
+
+async function loadMemory() {
+  const list = $("memories")
+  list.innerHTML = "<li class='hint'>Loading…</li>"
+  try {
+    const { memories } = await api(`/api/memory/${state.customer}`)
+    list.innerHTML = ""
+    if (!memories.length) list.innerHTML = "<li class='hint'>Nothing remembered yet.</li>"
+    for (const m of memories) {
+      const li = document.createElement("li")
+      li.textContent = m.content
+      list.appendChild(li)
+    }
+  } catch (err) {
+    list.innerHTML = ""
+    const li = document.createElement("li")
+    li.className = "hint"
+    li.textContent = `Could not load memory: ${err.message}`
+    list.appendChild(li)
+  }
+}
+
+async function send(text) {
+  text = (text ?? $("input").value).trim()
+  if (!text || state.busy) return
+  if ($("log").querySelector(".empty")) $("log").innerHTML = ""
+  $("input").value = ""
+  add("me", text)
+  state.busy = true
+  $("send").disabled = true
+  const wait = add("spinner", "The agent is recalling both brains and thinking…")
+  try {
+    const r = await api("/api/chat", { method: "POST", body: JSON.stringify({ customer: state.customer, message: text, conversation: state.conversations[state.customer] }) })
+    state.conversations[state.customer] = r.conversation
+    wait.remove()
+    add("bot", r.reply)
+    if (r.tools.length) {
+      const row = document.createElement("div")
+      row.className = "tools"
+      for (const t of r.tools) { const s = document.createElement("span"); s.className = "tool"; s.textContent = t; row.appendChild(s) }
+      $("log").appendChild(row)
+    }
+    $("toolsNow").textContent = r.tools.length ? r.tools.join(", ") : "none"
+    $("sopsNow").textContent = r.sops || "–"
+    $("memNow").textContent = r.customerMemory || "–"
+    setTimeout(loadMemory, 6000)
+  } catch (err) {
+    wait.remove()
+    add("err", err.message)
+  } finally {
+    state.busy = false
+    $("send").disabled = false
+    $("input").focus()
+  }
+}
+
+function selectCustomer(id) {
+  state.customer = id
+  showEmpty()
+  loadMemory()
+  $("toolsNow").textContent = "Send a message to see them."
+  $("sopsNow").textContent = "–"
+  $("memNow").textContent = "–"
+}
+
+document.querySelectorAll(".tabs button").forEach((b) => {
+  b.onclick = () => {
+    document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("on", x === b))
+    for (const name of ["memory", "brains", "about"]) $(`pane-${name}`).hidden = name !== b.dataset.tab
+  }
+})
+$("form").onsubmit = (e) => { e.preventDefault(); send() }
+$("input").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send() } }
+$("customer").onchange = (e) => selectCustomer(e.target.value)
+$("new").onclick = () => { delete state.conversations[state.customer]; showEmpty() }
+$("refresh").onclick = loadMemory
+$("forget").onclick = async () => {
+  if (!confirm(`Erase everything Memoryx remembers about ${$("customer").selectedOptions[0].textContent}?`)) return
+  try { const r = await api(`/api/memory/${state.customer}`, { method: "DELETE" }); add("bot", `Erased ${r.deleted} memories about this customer.`) } catch (err) { add("err", err.message) }
+  loadMemory()
+}
+
+api("/api/info").then((info) => {
+  $("meta").textContent = `Memoryx ${info.server} · project ${info.project}`
+  for (const c of info.customers) {
+    const o = document.createElement("option")
+    o.value = c.id
+    o.textContent = `${c.name} (${c.id}, ${c.tier})`
+    $("customer").appendChild(o)
+  }
+  selectCustomer(info.customers[0].id)
+}).catch((err) => add("err", `Could not start: ${err.message}`))
+</script>
+</body>
+</html>

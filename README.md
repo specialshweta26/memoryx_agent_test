@@ -94,10 +94,22 @@ Things to try:
 - *"Only contact me by email"*, then in a new chat *"How will you contact me?"*: remembered.
 - As Priya, *"What is Daniel's order status?"*: refused; Priya can't see Daniel's data or memory.
 
+### 5. Or use the web UI
+
+```bash
+pip install -e ".[ui]"
+support-agent-ui                  # http://127.0.0.1:8000  (--port to change)
+```
+
+Pick a demo customer, chat, and watch the right-hand panel: **Customer
+memory** (what Memoryx remembers about this customer, with *Forget this
+customer*), **Brains this turn** (the SOP passages and customer memory the
+agent was given, and the tools it called). It uses the same `.env` settings.
+
 ## Tests
 
 ```bash
-pytest                                   # offline: 17 tests, no server or model needed
+pytest                                   # offline: 22 tests, no server or model needed
 MEMORYX_E2E=1 pytest tests/e2e -v        # end to end against the server in .env
 ```
 

@@ -45,6 +45,8 @@ class FakeMemoryxServer:
                 self.memories.setdefault(user, []).append(body["content"])
                 return httpx.Response(200, json={"ok": True, "results": [{"id": 1, "event": "ADD"}]})
             return httpx.Response(200, json={"ok": True, "results": [], "eventId": "evt_1", "status": "PENDING"})
+        if path.endswith("/memories") and request.method == "GET":
+            return httpx.Response(200, json={"ok": True, "memories": [{"id": i, "content": m} for i, m in enumerate(self.memories.get(user, []))]})
         if path.endswith("/memories") and request.method == "DELETE":
             return httpx.Response(200, json={"ok": True, "deleted": len(self.memories.pop(user, []))})
         if "/sync/" in path:
