@@ -115,19 +115,33 @@ load).
 
 ### Results
 
-On a Memoryx server running the same version as the Render deployment, with
-a service key and the server's own chat model: **10 of 10 end-to-end tests
-passed in each of 3 consecutive runs** (about 30 s per run once the SOPs are
-indexed). A run against `https://memoryx.onrender.com` itself is pending.
-Add your keys, then run it as described above, or from GitHub Actions
-(**Actions → CI → Run workflow**, tick *e2e*, after adding the secrets listed in
-`.github/workflows/ci.yml`).
+Against the hosted app, **https://memoryx.onrender.com**, with a service key,
+a project of its own and the server's chat model (GPT-4o mini) on 15 December
+2026:
 
-Answers come from a language model, so wording varies between runs; the
-assertions check what matters (the SOP rule applied, the tool used, the memory
-present or absent), not exact text. Short questions sometimes get a vaguer
-answer (*"Where are my boots?"* got the order status but not the lost-parcel
-rule once); a stronger model or a more explicit question does better.
+| Run | End-to-end tests |
+|---|---|
+| 1–5 | **10 of 10 passed, every run** (about 35 s each once the SOPs are indexed) |
+
+What a run shows, on the live service:
+- **Setup:** the key is a service key with exactly memory read/write and knowledge read, and it sees the project.
+- **Organisation brain:** the SOPs loaded through the API were searchable within about 15 seconds.
+- **Grounding:** late parcel → lost (SOP-SHP-01); stuck return → carrier trace
+  (SOP-RET-01); refund over the limit → escalated (SOP-ESC-01), each from the
+  customer's real order data.
+- **Customer brain:** "only email me" was extracted from the conversation and
+  used in a new conversation.
+- **Isolation:** Priya's memory and answers never contain Daniel's.
+- **Permissions:** the service key is refused when it tries to write knowledge (HTTP 403).
+- **Erasure:** forgetting a customer removes their memories.
+
+Answers come from a language model, so the wording varies between runs; the
+tests check what matters (the SOP action taken, the tool used, the memory
+present or absent), not exact text. One prompt rule matters for small
+models: say the SOP action plainly once a threshold is met. Before it was
+added, 2 of 30 checks across 3 runs failed because the model reported the
+dates without saying "treat as lost" or "carrier trace". With it, 50 of 50
+passed.
 
 ## Make it yours
 
