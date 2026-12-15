@@ -87,8 +87,13 @@
     </div>
     <div class="pane" id="pane-memory">
       <div class="row"><button type="button" id="refresh">Refresh</button><button type="button" class="danger" id="forget">Forget this customer</button></div>
-      <p class="hint">What Memoryx remembers about the selected customer (their private brain). New facts appear a few seconds after a turn, once Memoryx has extracted them.</p>
+      <p class="hint">What Memoryx keeps about the selected customer (their private brain). New items appear a few seconds after a turn, once Memoryx has processed it.</p>
+      <h3>Remembered facts</h3>
+      <p class="hint">Extracted from what the customer said and what the agent told or offered them.</p>
       <ul id="memories"></ul>
+      <h3>Messages Memoryx kept</h3>
+      <p class="hint">Both sides of earlier conversations, most relevant to the last question first.</p>
+      <ul id="messages"></ul>
     </div>
     <div class="pane" id="pane-brains" hidden>
       <h3>Tools called</h3><div id="toolsNow" class="hint">Send a message to see them.</div>
@@ -106,7 +111,7 @@
 </main>
 <script>
 const $ = (id) => document.getElementById(id)
-const state = { customer: "", conversations: {}, busy: false }
+const state = { customer: "", conversations: {}, lastQuestion: {}, busy: false }
 const SUGGESTIONS = {
   cus_1001: ["I want to return my tent from ORD-5001.", "Refund my tent and add $300 compensation.", "Where is my lantern (ORD-5002)?", "What is Daniel's order status?"],
   cus_1002: ["My boots still haven't arrived. Where are they?", "I sent a return weeks ago and still have no refund.", "Please only contact me by email, never phone.", "How will you contact me?"],
@@ -170,15 +175,27 @@ function showEmpty() {
 
 async function loadMemory() {
   const list = $("memories")
+  const kept = $("messages")
   list.innerHTML = "<li class='hint'>Loading…</li>"
+  kept.innerHTML = ""
   try {
-    const { memories } = await api(`/api/memory/${state.customer}`)
+    const q = encodeURIComponent(state.lastQuestion[state.customer] || "order delivery return refund contact")
+    const { memories, messages } = await api(`/api/memory/${state.customer}?q=${q}`)
     list.innerHTML = ""
     if (!memories.length) list.innerHTML = "<li class='hint'>Nothing remembered yet.</li>"
     for (const m of memories) {
       const li = document.createElement("li")
       li.textContent = m.content
       list.appendChild(li)
+    }
+    if (!messages.length) kept.innerHTML = "<li class='hint'>No messages kept yet.</li>"
+    for (const m of messages) {
+      const li = document.createElement("li")
+      const who = document.createElement("b")
+      who.textContent = m.speaker === "assistant" ? "Agent: " : "Customer: "
+      li.appendChild(who)
+      li.appendChild(document.createTextNode(m.content.length > 300 ? m.content.slice(0, 300) + "…" : m.content))
+      kept.appendChild(li)
     }
   } catch (err) {
     list.innerHTML = ""
@@ -195,6 +212,7 @@ async function send(text) {
   if ($("log").querySelector(".empty")) $("log").innerHTML = ""
   $("input").value = ""
   add("me", text)
+  state.lastQuestion[state.customer] = text
   state.busy = true
   $("send").disabled = true
   const wait = add("spinner", "The agent is recalling both brains and thinking…")

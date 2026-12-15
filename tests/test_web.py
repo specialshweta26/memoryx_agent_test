@@ -49,7 +49,9 @@ def test_a_conversation_keeps_its_history(client, model):
 
 def test_memory_list_and_forget(client, memoryx):
     memoryx.remember("Email only.", "cus_1002")
-    assert [m["content"] for m in client.get("/api/memory/cus_1002").json()["memories"]] == ["Email only."]
+    shown = client.get("/api/memory/cus_1002?q=boots").json()
+    assert [m["content"] for m in shown["memories"]] == ["Email only."]
+    assert [m["speaker"] for m in shown["messages"]] == ["user", "assistant"], "the agent's side of the conversation is shown too"
     assert client.delete("/api/memory/cus_1002").json() == {"deleted": 1}
     assert client.get("/api/memory/cus_1002").json()["memories"] == []
 

@@ -73,10 +73,17 @@ def create_app(memoryx: Memoryx, llm_factory: Callable[[], Any], *, server: str 
         }
 
     @app.get("/api/memory/{customer}")
-    def memory(customer: str) -> dict[str, Any]:
+    def memory(customer: str, q: str = "") -> dict[str, Any]:
+        """What Memoryx keeps about the customer: extracted memories, and the
+        messages it kept (customer and agent), most relevant to ``q`` first."""
         graph_for(customer)
         try:
-            return {"memories": [{"id": m.get("id"), "content": m.get("content"), "createdAt": m.get("createdAt")} for m in memoryx.list_memories(customer)]}
+            memories = [{"id": m.get("id"), "content": m.get("content"), "createdAt": m.get("createdAt")} for m in memoryx.list_memories(customer)]
+            messages = [
+                {"speaker": m.get("speaker"), "content": m.get("content"), "sessionId": m.get("sessionId")}
+                for m in memoryx.search_messages(q, customer)
+            ]
+            return {"memories": memories, "messages": messages}
         except MemoryxError as err:
             raise HTTPException(502, f"Memoryx: {err}") from err
 

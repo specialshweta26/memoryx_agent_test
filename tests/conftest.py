@@ -39,7 +39,8 @@ class FakeMemoryxServer:
             known = self.memories.get(user, [])
             return httpx.Response(200, json={"ok": True, "result": {"context": "\n".join(f"- {m}" for m in known)}})
         if path.endswith("/memories/search"):
-            return httpx.Response(200, json={"ok": True, "memories": [{"id": i, "content": m} for i, m in enumerate(self.memories.get(user, []))]})
+            kept = [{"speaker": "user", "content": "Where are my boots?"}, {"speaker": "assistant", "content": "Treated as lost: replacement or refund."}]
+            return httpx.Response(200, json={"ok": True, "memories": [{"id": i, "content": m} for i, m in enumerate(self.memories.get(user, []))], "messages": kept if self.memories.get(user) else []})
         if path.endswith("/memories") and request.method == "POST":
             if "content" in body:
                 self.memories.setdefault(user, []).append(body["content"])

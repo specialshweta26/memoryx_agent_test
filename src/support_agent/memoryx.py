@@ -80,6 +80,12 @@ class Memoryx:
     def search_memory(self, query: str, user_id: str, limit: int = 8) -> list[dict[str, Any]]:
         return self.call("POST", self._p("/memories/search"), {"query": query, "userId": user_id, "agentId": self.agent_id, "limit": limit}).get("memories", [])
 
+    def search_messages(self, query: str, user_id: str, limit: int = 12) -> list[dict[str, Any]]:
+        """Messages Memoryx kept from earlier conversations (the customer's and, with
+        ``assistant: true``, the agent's), most relevant to ``query`` first."""
+        body = {"query": query or "conversation", "userId": user_id, "agentId": self.agent_id, "limit": limit}
+        return self.call("POST", self._p("/memories/search"), body).get("messages", [])
+
     def list_memories(self, user_id: str) -> list[dict[str, Any]]:
         return self.call("GET", self._p("/memories"), params={"userId": user_id, "agentId": self.agent_id}).get("memories", [])
 
