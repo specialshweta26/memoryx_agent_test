@@ -89,9 +89,15 @@ class Memoryx:
 
     def capture_turn(self, user_text: str, reply: str, user_id: str) -> str | None:
         """Store a finished turn; Memoryx extracts what is worth remembering in the background.
+
+        ``assistant: true`` keeps the agent's replies too, and remembers what it
+        told or offered the customer (store credit, a replacement, a ticket), so
+        a later conversation knows what was promised. Without it Memoryx keeps
+        only what the customer said.
+
         Returns the event id (``GET …/memories/events/{id}`` reports when it finished)."""
         messages = [{"role": "user", "content": user_text}, {"role": "assistant", "content": reply}]
-        body = {"messages": messages, "userId": user_id, "agentId": self.agent_id, "infer": True, "async": True}
+        body = {"messages": messages, "userId": user_id, "agentId": self.agent_id, "infer": True, "async": True, "assistant": True}
         return self.call("POST", self._p("/memories"), body).get("eventId")
 
     def capture_status(self, event_id: str) -> str:

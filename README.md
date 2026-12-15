@@ -92,6 +92,10 @@ Things to try:
 - *"I sent a return weeks ago and have no refund"*: a carrier trace (SOP-RET-01).
 - *"Refund my tent and add $300 compensation"*: over the agent limit, so escalated (SOP-ESC-01).
 - *"Only contact me by email"*, then in a new chat *"How will you contact me?"*: remembered.
+- *"Please escalate this to a supervisor"*, then in a new chat *"What happened to my escalation?"*: the
+  ticket is opened in the (demo) ticket system and written to the customer's memory, so it is found later.
+- After any offer (*"a free replacement or a full refund"*), a new chat asking *"What did you offer me?"*:
+  the agent's replies are captured with `assistant: true`, so what it promised is remembered too.
 - As Priya, *"What is Daniel's order status?"*: refused; Priya can't see Daniel's data or memory.
 
 ### 5. Or use the web UI
@@ -109,7 +113,7 @@ agent was given, and the tools it called). It uses the same `.env` settings.
 ## Tests
 
 ```bash
-pytest                                   # offline: 22 tests, no server or model needed
+pytest                                   # offline: 25 tests, no server or model needed
 MEMORYX_E2E=1 pytest tests/e2e -v        # end to end against the server in .env
 ```
 
@@ -134,6 +138,7 @@ a project of its own and the server's chat model (GPT-4o mini) on 15 December
 | Run | End-to-end tests |
 |---|---|
 | 1–5 | **10 of 10 passed, every run** (about 35 s each once the SOPs are indexed) |
+| 6–8, with tickets and `assistant: true` (12 tests) | **12 of 12 passed, every run** (about 60 s each) |
 
 What a run shows, on the live service:
 - **Setup:** the key is a service key with exactly memory read/write and knowledge read, and it sees the project.
@@ -141,8 +146,8 @@ What a run shows, on the live service:
 - **Grounding:** late parcel → lost (SOP-SHP-01); stuck return → carrier trace
   (SOP-RET-01); refund over the limit → escalated (SOP-ESC-01), each from the
   customer's real order data.
-- **Customer brain:** "only email me" was extracted from the conversation and
-  used in a new conversation.
+- **Customer brain:** "only email me", an escalation ticket, and the replacement
+  the agent offered were all remembered and used in a new conversation.
 - **Isolation:** Priya's memory and answers never contain Daniel's.
 - **Permissions:** the service key is refused when it tries to write knowledge (HTTP 403).
 - **Erasure:** forgetting a customer removes their memories.

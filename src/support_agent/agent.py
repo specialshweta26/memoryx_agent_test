@@ -14,7 +14,6 @@
 from __future__ import annotations
 
 import json
-import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -45,6 +44,16 @@ When a threshold is met, say plainly what the SOP says happens and do it: for
 example "no scan for 7 days, so we treat the parcel as lost: a free replacement
 or a full refund", or "it has been 10 business days, so I've opened a carrier
 trace". Don't stop at reporting dates and day counts.
+
+Money: before promising any refund, credit or compensation, add up everything
+the customer is asking for and compare it with the approval limits in the
+SOPs. If the total is above what an agent may approve, don't approve it:
+escalate, and tell the customer it went to a supervisor (with the ticket).
+
+Tickets: escalate opens a tier-2 ticket and records it in the customer's
+memory. When the customer asks about a ticket, an escalation or "what
+happened to my complaint", call get_ticket_status (with the id if they give
+one) and use the customer's memory for tickets from earlier conversations.
 
 The customer's memory is what they told us before. Use it so they never repeat
 themselves; it is not policy. When they state a lasting preference or we promise
@@ -99,9 +108,31 @@ def build_agent(memoryx: Memoryx, customer_id: str, llm: Any, *, backend: Backen
         return json.dumps(backend.returns(order_id) or {"returns": []})
 
     @tool
-    def escalate(reason: str) -> str:
-        """Open a tier-2 ticket (SOP-ESC-01); returns the reference to give the customer."""
-        return json.dumps({"ticket": f"T2-{uuid.uuid4().hex[:6].upper()}", "queue": "support-tier2", "reason": reason})  # demo
+    def escalate(reason: str, order_id: str = "") -> str:
+        """Open a tier-2 ticket (SOP-ESC-01) and record it in the customer's memory; returns the ticket to give the customer."""
+        ticket = backend.open_ticket(reason, order_id)
+        # The ticket goes into the customer brain too, so any later conversation
+        # (or another agent) knows about it without asking the customer again.
+        about = f" about order {ticket['order_id']}" if ticket["order_id"] else ""
+        try:
+            memoryx.remember(
+                f"Escalated to tier-2 support on {ticket['opened']}{about}: ticket {ticket['id']}, reason: {reason}. "
+                f"Promised: {ticket['promise']}",
+                user,
+            )
+        except MemoryxError:
+            pass  # the ticket stands even if memory is unavailable
+        return json.dumps(ticket)
+
+    @tool
+    def get_ticket_status(ticket_id: str = "") -> str:
+        """The customer's support tickets (all, or one by id such as T2-8F83A1): status, reason, order, opened date, what was promised."""
+        found = backend.tickets(ticket_id)
+        if found:
+            return json.dumps(found)
+        remembered = [m["content"] for m in memoryx.search_memory(f"ticket {ticket_id} escalated tier-2", user)]
+        note = "No such ticket in the ticket system" + (f" (id {ticket_id})" if ticket_id else "")
+        return json.dumps({"tickets": [], "note": note, "remembered_about_tickets": remembered})
 
     @tool
     def search_sops(query: str) -> str:
@@ -127,7 +158,7 @@ def build_agent(memoryx: Memoryx, customer_id: str, llm: Any, *, backend: Backen
         memoryx.remember(fact, user)
         return "Remembered."
 
-    tools = [get_customer_details, get_order_status, get_return_details, escalate,
+    tools = [get_customer_details, get_order_status, get_return_details, escalate, get_ticket_status,
              search_sops, propose_support_lesson, search_customer_memory, remember_about_customer]
     model = llm.bind_tools(tools)
 

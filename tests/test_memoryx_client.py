@@ -30,6 +30,7 @@ def test_capture_sends_the_turn_for_extraction(memoryx, server):
     body = server.calls("/memories")[-1][2]
     assert [m["role"] for m in body["messages"]] == ["user", "assistant"]
     assert body["infer"] and body["async"]
+    assert body["assistant"] is True, "the agent's replies (offers, promises) are remembered too"
 
 
 def test_lessons_are_proposals(memoryx):

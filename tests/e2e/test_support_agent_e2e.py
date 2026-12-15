@@ -11,7 +11,7 @@ What it proves, in order:
 1. Setup: the service key is a service key with the right scopes, and sees the project.
 2. Organisation brain: the SOPs load and become searchable.
 3. Grounding: answers apply the SOP rules to the customer's real order data.
-4. Customer brain: a preference stated once is remembered in a new conversation.
+4. Customer brain: a preference, an escalation and what the agent offered are remembered in a new conversation.
 5. Isolation: one customer's memory never reaches another customer.
 6. Permissions: the service key cannot write knowledge.
 7. Erasure: forgetting a customer removes their memory.
@@ -142,6 +142,26 @@ def test_a_preference_is_remembered_in_a_new_conversation(sops_ready, memoryx: M
     turn = ask(agent_for(memoryx, llm, "cus_1002", DANIEL), "Hi again. How will you contact me about my order?", f"{RUN}-pref-2")
     assert "email" in turn.customer_memory.lower()
     assert "email" in turn.reply.lower(), turn.reply
+
+
+def test_an_escalation_is_known_in_a_new_conversation(sops_ready, memoryx: Memoryx, llm):
+    first = ask(agent_for(memoryx, llm, "cus_1001", PRIYA), "My lantern order ORD-5002 is late and I want 300 dollars compensation. Please escalate this to a supervisor.", f"{RUN}-ticket-1")
+    assert "escalate" in first.tools_called, first.reply
+    tickets = [m["content"] for m in memoryx.list_memories(PRIYA) if "T2-" in m["content"]]
+    assert tickets, "the escalation was not recorded in the customer's memory"
+    ticket_id = next(word.strip(".,:;") for word in tickets[0].split() if word.startswith("T2-"))
+    later = ask(agent_for(memoryx, llm, "cus_1001", PRIYA), "Hi again. What happened to my escalation? Which tickets do I have?", f"{RUN}-ticket-2")
+    assert ticket_id in later.reply, later.reply
+
+
+def test_what_the_agent_offered_is_remembered(sops_ready, memoryx: Memoryx, llm):
+    first = ask(agent_for(memoryx, llm, "cus_1002", DANIEL), "My boots still haven't arrived. Where are they?", f"{RUN}-offer-1")
+    assert "replacement" in first.reply.lower(), first.reply
+    offer = wait_for_memory(memoryx, DANIEL, "replacement")
+    assert offer, "what the agent offered was not remembered"
+    later = ask(agent_for(memoryx, llm, "cus_1002", DANIEL), "Hi again. What did you offer me last time about my boots?", f"{RUN}-offer-2")
+    assert "replacement" in later.customer_memory.lower()
+    assert "replacement" in later.reply.lower(), later.reply
 
 
 # 5. Isolation ────────────────────────────────────────────────────────────

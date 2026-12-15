@@ -8,6 +8,7 @@ never read another customer's data, whatever it is asked.
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
@@ -37,6 +38,12 @@ RETURNS: dict[str, dict[str, Any]] = {
     "RET-9001": {"id": "RET-9001", "order_id": "ORD-5003", "customer_id": "cus_1002", "status": "label_scanned", "label_scanned": _days_ago(12),
                  "received_at_warehouse": None, "refund_amount": None, "reason": "too small"},
 }
+
+
+# Tier-2 tickets opened by the agent. DEMO: kept in this process only (gone on
+# restart); replace open_ticket()/tickets() with your helpdesk's API (Zendesk,
+# Freshdesk, Jira Service Management, …).
+TICKETS: dict[str, dict[str, Any]] = {}
 
 
 @dataclass
@@ -75,3 +82,26 @@ class Backend:
             found = [r for r in found if r["order_id"] == order_id.strip().upper()]
         since = lambda d: (TODAY - date.fromisoformat(d)).days if d else None  # noqa: E731
         return [{**r, "today": TODAY.isoformat(), "days_since_label_scan": since(r.get("label_scanned"))} for r in found]
+
+    def open_ticket(self, reason: str, order_id: str = "") -> dict[str, Any]:
+        """Open a tier-2 ticket for this customer (SOP-ESC-01)."""
+        ticket_id = f"T2-{uuid.uuid4().hex[:6].upper()}"
+        ticket = {
+            "id": ticket_id,
+            "customer_id": self.customer_id,
+            "order_id": order_id.strip().upper() or None,
+            "queue": "support-tier2",
+            "reason": reason,
+            "status": "open",
+            "opened": TODAY.isoformat(),
+            "promise": "A specialist replies within one business day.",
+        }
+        TICKETS[ticket_id] = ticket
+        return ticket
+
+    def tickets(self, ticket_id: str = "") -> list[dict[str, Any]]:
+        """This customer's tickets (all, or one by id), newest first."""
+        found = [t for t in TICKETS.values() if t["customer_id"] == self.customer_id]
+        if ticket_id:
+            found = [t for t in found if t["id"] == ticket_id.strip().upper().strip("*")]
+        return sorted(found, key=lambda t: t["opened"], reverse=True)

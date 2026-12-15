@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from langchain_core.messages import AIMessage
 
 from support_agent.agent import ask, build_agent
@@ -68,6 +70,35 @@ def test_the_agent_has_every_tool(memoryx):
     model = ScriptedModel(AIMessage(content="ok"))
     build_agent(memoryx, "cus_1001", model)
     assert set(model.tool_names) == {
-        "get_customer_details", "get_order_status", "get_return_details", "escalate",
+        "get_customer_details", "get_order_status", "get_return_details", "escalate", "get_ticket_status",
         "search_sops", "propose_support_lesson", "search_customer_memory", "remember_about_customer",
     }
+
+
+def test_escalation_opens_a_ticket_and_remembers_it(memoryx, server):
+    model = ScriptedModel(tool_call("escalate", {"reason": "Refund above USD 200", "order_id": "ORD-5001"}), AIMessage(content="Escalated."))
+    ask(build_agent(memoryx, "cus_1001", model), "Refund me 300 dollars.", "t1")
+    ticket = json.loads(model.prompts[1][-1].content)
+    assert ticket["id"].startswith("T2-") and ticket["status"] == "open" and ticket["order_id"] == "ORD-5001"
+    remembered = server.memories["cus_1001"]
+    assert any(ticket["id"] in m and "ORD-5001" in m for m in remembered)
+
+
+def test_a_later_conversation_finds_the_ticket(memoryx):
+    first = ScriptedModel(tool_call("escalate", {"reason": "Lost parcel"}), AIMessage(content="Escalated."))
+    ask(build_agent(memoryx, "cus_1002", first), "Escalate please.", "conversation-1")
+    ticket_id = json.loads(first.prompts[1][-1].content)["id"]
+    # New conversation: the ticket is in the recalled customer memory, and the tool finds it.
+    second = ScriptedModel(tool_call("get_ticket_status", {"ticket_id": f"**{ticket_id}**"}), AIMessage(content="It is open."))
+    turn = ask(build_agent(memoryx, "cus_1002", second), f"What is the status of {ticket_id}?", "conversation-2")
+    assert ticket_id in turn.customer_memory
+    assert json.loads(second.prompts[1][-1].content)[0]["status"] == "open"
+
+
+def test_tickets_are_bound_to_the_customer(memoryx):
+    first = ScriptedModel(tool_call("escalate", {"reason": "x"}), AIMessage(content="ok"))
+    ask(build_agent(memoryx, "cus_1002", first), "escalate", "a")
+    ticket_id = json.loads(first.prompts[1][-1].content)["id"]
+    other = ScriptedModel(tool_call("get_ticket_status", {"ticket_id": ticket_id}), AIMessage(content="ok"))
+    ask(build_agent(memoryx, "cus_1001", other), "status?", "b")
+    assert json.loads(other.prompts[1][-1].content)["tickets"] == []
