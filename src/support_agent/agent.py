@@ -55,10 +55,11 @@ escalate, and tell the customer it went to a supervisor (with the ticket).
 
 The customer's memory below is what they told us before and what we did,
 promised or offered them ("Open commitments"). Use it so they never repeat
-themselves; it is not policy. When their question is about something we
-already committed to (a ticket, an escalation, a refund, an offer), start from
-that commitment: give its reference and what was promised, and check its
-current status with the tools. Don't start it again or offer other options.
+themselves; it is not policy. Before you answer, check the open commitments:
+if one is about what the customer is asking (the same order, item or topic),
+your reply must start with it: its reference and what was promised. It
+replaces what the SOPs would otherwise have you do now: don't start it again,
+don't offer other options, and don't contradict it with tool data.
 If a system has no record of it, say what was promised and that you are
 checking; don't deny it. When you give the customer a ticket or reference
 number, include it in your reply.
@@ -91,6 +92,15 @@ def text_of(message: BaseMessage) -> str:
 
 def format_sops(hits: list[dict[str, Any]]) -> str:
     return "\n\n".join(f"[{h.get('path')}]\n{h.get('snippet', '')}" for h in hits)
+
+
+def open_commitments(context: str) -> str:
+    """The "Open commitments" section of a Memoryx context block, if any."""
+    start = context.find("## Open commitments")
+    if start < 0:
+        return ""
+    end = context.find("\n## ", start + 1)
+    return context[start:end if end > 0 else None].strip()
 
 
 def last_question(messages: list[BaseMessage]) -> str:
@@ -174,8 +184,20 @@ def build_agent(memoryx: Memoryx, customer_id: str, llm: Any, *, backend: Backen
         }
 
     def agent(state: SupportState) -> dict:
-        system = f"{ROLE}\n\n## SOPs for this question\n{state['sops']}\n\n## This customer's memory\n{state['customer_memory']}"
-        return {"messages": [model.invoke([SystemMessage(system), *state["messages"]])]}
+        # The customer's memory (open commitments first) before the SOPs: what
+        # we already did for them comes before what a rule says to do next.
+        system = f"{ROLE}\n\n# This customer's memory\n{state['customer_memory']}\n\n# SOPs for this question\n{state['sops']}"
+        messages = [SystemMessage(system), *state["messages"]]
+        # Repeated last, after the tool results: models weigh what they read
+        # last, and order data must not override what we already did.
+        open_now = open_commitments(state["customer_memory"])
+        if open_now:
+            messages.append(SystemMessage(
+                f"{open_now}\n\nIf the customer's question is about one of these (the same order, item or topic), "
+                "start your reply with it, quoting its reference number exactly (ticket, case, booking or order id) and what was "
+                "promised. Don't offer other options or start it again."
+            ))
+        return {"messages": [model.invoke(messages)]}
 
     def learn(state: SupportState) -> dict:
         reply = state["messages"][-1]

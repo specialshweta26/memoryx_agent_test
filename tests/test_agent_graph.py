@@ -107,3 +107,15 @@ def test_tickets_are_bound_to_the_customer(memoryx):
     other = ScriptedModel(tool_call("get_ticket_status", {"ticket_id": ticket_id}), AIMessage(content="ok"))
     ask(build_agent(memoryx, "cus_1001", other), "status?", "b")
     assert json.loads(other.prompts[1][-1].content)["tickets"] == []
+
+
+def test_open_commitments_from_memoryx_are_repeated_last(memoryx, server, monkeypatch):
+    from support_agent.agent import open_commitments
+    context = "(data)\n\n## Open commitments (done, promised or offered earlier)\n- ticket T2-9 for the boots\n\n## Memories\n- Email only."
+    assert open_commitments(context) == "## Open commitments (done, promised or offered earlier)\n- ticket T2-9 for the boots"
+    assert open_commitments("## Memories\n- x") == ""
+    monkeypatch.setattr(memoryx, "customer_context", lambda question, user: context)
+    model = ScriptedModel(AIMessage(content="Your ticket T2-9 is with tier-2."))
+    ask(build_agent(memoryx, "cus_1002", model), "status for hiking boots", "c")
+    last = model.prompts[0][-1]
+    assert last.type == "system" and "T2-9" in last.content and "Email only" not in last.content
