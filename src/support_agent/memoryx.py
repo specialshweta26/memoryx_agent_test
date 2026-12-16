@@ -11,16 +11,36 @@ Two brains:
 - **Customer brain** (one per customer): with a *service key*, every call
   carries the customer's id as ``userId`` and Memoryx keeps each customer's
   memory apart.
+
+Observability: every call also carries the current conversation's id
+(``conversationId``, and ``sessionId`` so Memoryx groups what it learns per
+conversation), set with :func:`conversation`. Memoryx logs each memory call
+with the user, agent, session and conversation (Admin console → Agent
+activity, or ``GET /api/v1/agent/activity``).
 """
 
 from __future__ import annotations
 
-from typing import Any
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Any, Iterator
 from urllib.parse import quote
 
 import httpx
 
 SOP_FOLDER = "raw/sources/sops/"
+
+_CONVERSATION: ContextVar[str] = ContextVar("memoryx_conversation", default="")
+
+
+@contextmanager
+def conversation(conversation_id: str) -> Iterator[None]:
+    """Label every Memoryx call made inside with this conversation id."""
+    token = _CONVERSATION.set(conversation_id)
+    try:
+        yield
+    finally:
+        _CONVERSATION.reset(token)
 
 
 class MemoryxError(RuntimeError):
@@ -40,6 +60,13 @@ class Memoryx:
                                  timeout=timeout, transport=transport)
 
     def call(self, method: str, path: str, body: dict[str, Any] | None = None, params: dict[str, str] | None = None) -> dict[str, Any]:
+        current = _CONVERSATION.get()
+        if current:
+            ids = {"conversationId": current, "sessionId": current}
+            if body is not None:
+                body = {**ids, **body}
+            else:
+                params = {**ids, **(params or {})}
         response = self.http.request(method, path, json=body, params=params)
         try:
             data = response.json() if response.content else {}

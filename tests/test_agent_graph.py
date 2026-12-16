@@ -119,3 +119,14 @@ def test_open_commitments_from_memoryx_are_repeated_last(memoryx, server, monkey
     ask(build_agent(memoryx, "cus_1002", model), "status for hiking boots", "c")
     last = model.prompts[0][-1]
     assert last.type == "system" and "T2-9" in last.content and "Email only" not in last.content
+
+
+def test_every_memoryx_call_carries_the_conversation(memoryx, server):
+    # Tools run in worker threads; the id must still reach Memoryx from them.
+    model = ScriptedModel(tool_call("search_customer_memory", {"query": "boots"}), AIMessage(content="ok"))
+    ask(build_agent(memoryx, "cus_1002", model), "Where are my boots?", "cus_1002:conv-42")
+    memory_calls = [r for r in server.requests if "/sources/" not in r[1]]
+    assert memory_calls
+    for method, path, body, params in memory_calls:
+        ids = body if body else params
+        assert ids.get("conversationId") == "conv-42" and ids.get("sessionId") == "conv-42", (method, path)

@@ -27,7 +27,7 @@ from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
 
 from support_agent.backend import Backend
-from support_agent.memoryx import Memoryx, MemoryxError
+from support_agent.memoryx import Memoryx, MemoryxError, conversation
 
 ROLE = """You are a customer support agent for Acme Outdoor.
 
@@ -236,7 +236,10 @@ def ask(graph: Any, text: str, thread_id: str) -> Turn:
     """Run one customer message through the graph."""
     config = {"configurable": {"thread_id": thread_id}}
     before = len(graph.get_state(config).values.get("messages", [])) if graph.get_state(config).values else 0
-    result = graph.invoke({"messages": [HumanMessage(text)]}, config)
+    # Every Memoryx call in this turn is labelled with the conversation, for
+    # Memoryx's activity log (who, which agent, which conversation, what).
+    with conversation(thread_id.split(":", 1)[-1]):
+        result = graph.invoke({"messages": [HumanMessage(text)]}, config)
     new = result["messages"][before:]
     calls = [c["name"] for m in new if isinstance(m, AIMessage) for c in (m.tool_calls or [])]
     return Turn(reply=text_of(result["messages"][-1]), tools_called=calls, sops=result.get("sops", ""), customer_memory=result.get("customer_memory", ""))
